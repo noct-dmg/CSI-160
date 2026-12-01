@@ -1,7 +1,8 @@
-import pygame
-import sys
-
+import pygame, sys
+from pathlib import Path
 from pygame.math import Vector2
+from noct_visual import NoctVisual
+from scenery_depth import prepare_scenery, draw_in_front
 
 # init pygame
 pygame.init()
@@ -11,9 +12,88 @@ screen_size = (700,700)
 screen = pygame.display.set_mode(screen_size)
 pygame.display.set_caption("Legend of Arhke: Noct to the past")
 
+# Load Assets for lookseesees
+assets_folder = Path(__file__).resolve().parent / 'assets' / 'mosslight' # pulls folder
+
+background = pygame.image.load(str(assets_folder / 'background.png')).convert()
+foreground = pygame.image.load(str(assets_folder / 'foreground.png')).convert_alpha()
+lantern_light = pygame.image.load(str(assets_folder / 'lantern_light.png')).convert_alpha()
+
 # set frame and speed settings.
-FPS = 60
+FPS = 120
 clock = pygame.time.Clock()
+
+# Ground footprints traced against the original 700 x 700 artwork.
+# Roofs and leafy canopies are deliberately not solid.
+obstacles = [
+    # Hut walls, front railing and its right-hand entrance gap.
+    pygame.Rect(49, 195, 83, 55),
+    pygame.Rect(44, 262, 84, 9),
+    pygame.Rect(144, 254, 5, 20),
+    # Shop walls end at the doorstep; the steps remain walkable.
+    pygame.Rect(422, 209, 180, 80),
+    pygame.Rect(430, 296, 29, 20),  # crate
+    pygame.Rect(573, 293, 21, 24),  # barrels
+    pygame.Rect(599, 289, 21, 25),
+    pygame.Rect(304, 237, 55, 18),  # bench seat and legs
+    pygame.Rect(383, 325, 10, 11),  # lantern bases, not their floating lights
+    pygame.Rect(484, 567, 11, 12),
+    pygame.Rect(585, 343, 44, 19),  # fence
+    # Tree trunks (including trunks beneath the foreground foliage).
+    pygame.Rect(49, 49, 16, 27), pygame.Rect(120, 30, 15, 31),
+    pygame.Rect(187, 55, 15, 25), pygame.Rect(251, 46, 18, 34),
+    pygame.Rect(322, 65, 17, 28), pygame.Rect(389, 36, 15, 31),
+    pygame.Rect(452, 40, 14, 27), pygame.Rect(606, 56, 15, 25),
+    pygame.Rect(678, 75, 20, 19), pygame.Rect(670, 184, 18, 25),
+    pygame.Rect(0, 398, 17, 25), pygame.Rect(675, 508, 20, 28),
+    pygame.Rect(0, 571, 20, 44), pygame.Rect(40, 647, 18, 51),
+    pygame.Rect(132, 668, 17, 32), pygame.Rect(215, 681, 17, 19),
+    pygame.Rect(323, 681, 17, 19), pygame.Rect(622, 679, 17, 21),
+    pygame.Rect(689, 637, 11, 49),
+]
+
+# Polygons follow irregular stone edges and the pond shoreline. Pygame's
+# built-in mask keeps the shoreline smooth without a new physics system.
+solid_polygons = [
+    [(215, 125), (225, 115), (237, 120), (244, 136), (235, 142), (220, 136)],
+    [(169, 403), (176, 395), (188, 397), (196, 407), (184, 414), (171, 411)],
+    [(231, 431), (240, 427), (249, 439), (243, 449), (233, 443)],
+    [(307, 393), (315, 383), (324, 400), (315, 405)],
+    [(388, 417), (395, 410), (403, 427), (395, 431)],
+    [(402, 433), (409, 426), (419, 440), (412, 445)],
+    [(449, 600), (455, 593), (465, 613), (458, 617)],
+    [(456, 622), (463, 616), (475, 630), (465, 635)],
+    [(273, 611), (281, 604), (293, 609), (301, 620), (283, 625), (273, 620)],
+    [(557, 575), (566, 568), (577, 574), (578, 581), (566, 586)],
+    [(628, 381), (638, 371), (649, 377), (655, 391), (642, 397), (630, 391)],
+    # Moon stone and its stone plinth.
+    [(570, 452), (582, 438), (605, 436), (618, 449), (620, 492),
+     (637, 502), (629, 512), (565, 513), (551, 506), (560, 496), (570, 495)],
+    [(38, 522), (48, 514), (60, 518), (67, 529), (53, 535), (39, 532)],
+    [(238, 498), (249, 490), (260, 499), (258, 507), (241, 512)],
+    # Water, inside the grassy bank. The dock is cut out below.
+    [(49, 456), (61, 432), (86, 414), (115, 408), (144, 414),
+     (169, 430), (195, 440), (216, 455), (234, 477), (231, 501),
+     (212, 525), (183, 547), (149, 556), (122, 548), (98, 530),
+     (76, 520), (56, 502), (48, 481)],
+]
+collision_surface = pygame.Surface(screen_size, pygame.SRCALPHA)
+for wall in obstacles:
+    pygame.draw.rect(collision_surface, 'red', wall)
+for points in solid_polygons:
+    pygame.draw.polygon(collision_surface, 'red', points)
+# The existing wooden dock is walkable from its eastern end.
+pygame.draw.rect(collision_surface, (0, 0, 0, 0), (200, 449, 60, 29))
+collision_mask = pygame.mask.from_surface(collision_surface)
+# Derive the F3 outline from the same mask used for collision, including dock.
+collision_outline = pygame.Surface(screen_size, pygame.SRCALPHA)
+for component in collision_mask.connected_components():
+    outline = component.outline()
+    if len(outline) > 1:
+        pygame.draw.lines(collision_outline, 'red', True, outline, 1)
+
+# Visual occlusion uses the original art, independently of solid footprints.
+scenery, occluders = prepare_scenery(background, foreground, obstacles, solid_polygons)
 
 # Class for player variables
 class Player(pygame.sprite.Sprite):
@@ -25,8 +105,11 @@ class Player(pygame.sprite.Sprite):
         self.image = pygame.Surface((32, 32))
         self.image.fill("cyan")
 
-        self.rect = self.image.get_rect(topleft=(100, 100))
+        # The animator anchors to midbottom; keep the original spawn anchor.
+        self.rect = pygame.Rect(109, 124, 14, 8)
+        self.feet_mask = pygame.mask.Mask(self.rect.size, fill=True)
         self.pos = Vector2(self.rect.topleft)
+        self.visual = NoctVisual(Path(__file__).resolve().parent / "assets" / "noct" / "noct.png")
 
     #movement for WASD and arrows
     def movement_handler(self, dt):
@@ -45,26 +128,35 @@ class Player(pygame.sprite.Sprite):
         if self.direction.length_squared() > 0:
             self.direction.normalize_ip()
 
-        # Move the floating-point vector first using dt, then update rect
-        self.pos += self.direction * self.speed * dt
-        self.rect.topleft = (round(self.pos.x), round(self.pos.y))
+        # Resolve each axis independently so Noct can slide along walls.
+        # Cap unusually long frames to prevent skipping thin obstacles.
+        movement = self.direction * self.speed * min(dt, 0.05)
+        self.move_axis(movement.x, "x")
+        self.move_axis(movement.y, "y")
 
-        # Update rect from precise position
-        self.rect.topleft = (round(self.pos.x), round(self.pos.y))
-
-        # Store position before clamping
-        old_pos = self.rect.topleft
-
-        # Keep player inside screen
-        self.rect.clamp_ip(screen.get_rect())
-
-        # Only synchronize if clamping actually changed the position
-        if self.rect.topleft != old_pos:
-            self.pos = Vector2(self.rect.topleft)
+    def move_axis(self, amount, axis):
+        # At most one pixel per step prevents crossing thin fences, even after
+        # a slow frame. Separate axes preserve diagonal movement/wall sliding.
+        remaining = abs(amount)
+        sign = 1 if amount > 0 else -1
+        while remaining > 1e-8:
+            step = min(remaining, 1.0) * sign
+            candidate = self.rect.copy()
+            value = getattr(self.pos, axis) + step
+            setattr(candidate, axis, round(value))
+            if (not screen.get_rect().contains(candidate) or
+                    collision_mask.overlap(self.feet_mask, candidate.topleft)):
+                setattr(self.pos, axis, float(getattr(self.rect, axis)))
+                break
+            setattr(self.pos, axis, value)
+            self.rect = candidate
+            remaining -= abs(step)
 
     # For handling sprite updates from other functions.
     def update(self, dt):
+        before = self.pos.copy()
         self.movement_handler(dt)
+        self.visual.update(dt, self.pos - before, self.direction)
 
 # main game function
 def main():
@@ -73,6 +165,7 @@ def main():
     sprites = pygame.sprite.Group(noct)
     running = True
     dt = 0.0
+    debug_collisions = False
 
     # game running in while statement
     while running:
@@ -80,15 +173,22 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
                 running = False
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
+                debug_collisions = not debug_collisions
 
         # Updating stuff
         sprites.update(dt)
 
-        # fill screen with green for now
-        screen.fill((85, 150, 70))
-
-
-        sprites.draw(screen)
+        # fill screen with images and Environment
+        screen.blit(scenery, (0, 0))
+        for sprite in sprites:
+            sprite.visual.draw(screen, sprite.rect)
+            draw_in_front(screen, sprite, scenery, occluders)
+        screen.blit(lantern_light, (0, 0))
+        # F3 shows the invisible collision rectangles and Noct's hitbox.
+        if debug_collisions:
+            screen.blit(collision_outline, (0, 0))
+            pygame.draw.rect(screen, "cyan", noct.rect, 2)
         # Update display
         pygame.display.flip()
         # Tick at FPS for static speed
