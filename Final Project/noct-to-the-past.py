@@ -3,6 +3,7 @@ from pathlib import Path
 from pygame.math import Vector2
 from noct_visual import NoctVisual
 from scenery_depth import prepare_scenery, draw_in_front
+from scene_manager import SceneManager
 
 # init pygame
 pygame.init()
@@ -110,6 +111,8 @@ class Player(pygame.sprite.Sprite):
         self.feet_mask = pygame.mask.Mask(self.rect.size, fill=True)
         self.pos = Vector2(self.rect.topleft)
         self.visual = NoctVisual(Path(__file__).resolve().parent / "assets" / "noct" / "noct.png")
+        self.collision_mask = collision_mask
+        self.npcs = []
 
     #movement for WASD and arrows
     def movement_handler(self, dt):
@@ -145,7 +148,8 @@ class Player(pygame.sprite.Sprite):
             value = getattr(self.pos, axis) + step
             setattr(candidate, axis, round(value))
             if (not screen.get_rect().contains(candidate) or
-                    collision_mask.overlap(self.feet_mask, candidate.topleft)):
+                    self.collision_mask.overlap(self.feet_mask, candidate.topleft) or
+                    any(candidate.colliderect(npc.rect) for npc in self.npcs)):
                 setattr(self.pos, axis, float(getattr(self.rect, axis)))
                 break
             setattr(self.pos, axis, value)
@@ -158,37 +162,73 @@ class Player(pygame.sprite.Sprite):
         self.movement_handler(dt)
         self.visual.update(dt, self.pos - before, self.direction)
 
+def handle_interaction(npc):
+    """Called once per E press, with the nearest NPC in interaction range."""
+    if npc.npc_id == "shop_merchant":
+        # TODO (developer): open your merchant dialogue / shop interface here.
+        # Define items, currency, transactions, and inventory in your own code.
+        pass
+    else:
+        # TODO (developer): open dialogue using npc.npc_id as the character key.
+        pass
+
+
+def draw_overworld(target, player, npcs):
+    target.blit(scenery, (0, 0))
+    for actor in sorted([player, *npcs], key=lambda actor: actor.rect.bottom):
+        actor.visual.draw(target, actor.rect)
+        draw_in_front(target, actor, scenery, occluders)
+    target.blit(lantern_light, (0, 0))
+
+
 # main game function
 def main():
     # Init variables
     noct = Player()
-    sprites = pygame.sprite.Group(noct)
+    world = SceneManager(noct, collision_mask)
+    prompt_font = pygame.font.Font(None, 22)
+    # Cache prompt surfaces: don't recreate fonts or render text every frame.
+    prompts = {npc.npc_id: prompt_font.render("E  " + npc.name, True, (238, 225, 182))
+               for npc in world.overworld_npcs + world.shop.npcs}
     running = True
     dt = 0.0
     debug_collisions = False
 
     # game running in while statement
     while running:
+        interact_pressed = False
         # Event Handler for quit
         for event in pygame.event.get():
             if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
                 running = False
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
                 debug_collisions = not debug_collisions
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_e:
+                interact_pressed = True
 
         # Updating stuff
-        sprites.update(dt)
+        world.update(dt)
+        target_npc = world.get_interactable_npc()
+        if interact_pressed and target_npc is not None:
+            handle_interaction(target_npc)
 
         # fill screen with images and Environment
-        screen.blit(scenery, (0, 0))
-        for sprite in sprites:
-            sprite.visual.draw(screen, sprite.rect)
-            draw_in_front(screen, sprite, scenery, occluders)
-        screen.blit(lantern_light, (0, 0))
+        if world.scene == "shop":
+            world.shop.draw(screen, noct)
+        else:
+            draw_overworld(screen, noct, world.npcs)
+        if target_npc is not None:
+            prompt = prompts[target_npc.npc_id]
+            label_rect = prompt.get_rect(midbottom=(target_npc.rect.centerx,
+                                                    target_npc.rect.top - 36))
+            pygame.draw.rect(screen, (26, 36, 32), label_rect.inflate(12, 8), border_radius=3)
+            screen.blit(prompt, label_rect)
         # F3 shows the invisible collision rectangles and Noct's hitbox.
         if debug_collisions:
-            screen.blit(collision_outline, (0, 0))
-            pygame.draw.rect(screen, "cyan", noct.rect, 2)
+            screen.blit(world.shop.collision_outline if world.scene == "shop"
+                        else collision_outline, (0, 0))
+            world.draw_debug(screen)
+        world.draw_fade(screen)
         # Update display
         pygame.display.flip()
         # Tick at FPS for static speed

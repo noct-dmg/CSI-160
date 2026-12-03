@@ -1,0 +1,18 @@
+Ninja Adventure — Pixel-boy and AAA
+Official pack: https://pixel-boy.itch.io/ninja-adventure-asset-pack
+Downloaded from the creator's free itch.io release on December 3, 2026.
+License: CC0 1.0 Universal; original LICENSE.txt included.
+
+Local name          Original pack path
+elements.png        Backgrounds/Tilesets/TilesetElement.png
+house.png           Backgrounds/Tilesets/TilesetHouse.png
+merchant.png        Actor/Character/OldMan/SeparateAnim/Idle.png
+villager.png        Actor/Character/Villager2/SeparateAnim/Idle.png
+traveler.png        Actor/Character/Villager4/SeparateAnim/Idle.png
+guardian.png        Actor/CharacterAnimated/NinjaGreen/Separate/Idle.png
+
+Rendering uses nearest-neighbor 2x scaling, tile selection, and a muted color
+multiply to fit the existing mosslight scene. Invalid iCCP metadata was stripped
+from copied PNGs; source pixels are unchanged. No generated placeholder artwork.
+All tiles/frames are loaded and prepared once when the game starts.
+The existing Noct/Mystic Woods artwork and overworld assets remain unchanged.

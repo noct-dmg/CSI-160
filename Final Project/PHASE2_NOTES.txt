@@ -1,0 +1,83 @@
+LEGEND OF ARHKE: NOCT TO THE PAST — PHASE 2
+
+Run from Final Project with your existing Pygame Python environment:
+    ../.venv/bin/python noct-to-the-past.py
+
+Controls
+    WASD / arrows: original movement, unchanged.
+    Walk into the shop doorstep to enter; walk through the bottom doorway to exit.
+    E: call the nearby NPC integration hook (intentionally does nothing yet).
+    F3: collision outlines, NPC feet/radii, doorway triggers, merchant approach area.
+    Escape: quit.
+
+START YOUR DIALOGUE AND SHOP WORK HERE
+    noct-to-the-past.py -> handle_interaction(npc)
+        npc.npc_id == "shop_merchant": add your merchant dialogue/shop UI here.
+        else: look up your dialogue using npc.npc_id.
+    No dialogue content, dialogue manager, item definitions, currency, transaction
+    logic, inventory, or shop interface has been implemented.
+    The E label only indicates that a target is available.
+
+    scene_manager.py -> SceneManager.get_interactable_npc()
+        Returns the nearest eligible NPC in the active scene, or None.
+        During a fade it always returns None.
+        In main(), the SceneManager instance is named world.
+    npcs.py -> make_overworld_npcs()
+        Change NPC identifiers, display names, positions and interaction radii.
+        rect is the solid 14x8 foot rectangle; position is rect.midbottom.
+        NPCs stay in place. Only the guardian asset supplies animated idle frames.
+    shop.py -> Shop.__init__()
+        Merchant definition, front-of-counter interaction area, furnishings,
+        collision footprints and the room layout live here.
+
+    When you implement an open dialogue/menu, decide how your own UI pauses
+    gameplay input and consumes keys before world.update(dt). This phase does
+    not provide a dialogue/menu state system.
+
+Stable NPC keys and feet positions
+    hut_villager    (180, 285)  radius 58
+    pond_traveler   (278, 466)  radius 58
+    moon_guardian   (543, 523)  radius 58
+    shop_merchant  (350, 286)  radius 92, front approach rectangle (278,334,144,48)
+
+Transitions
+    Each fade half lasts 0.18 seconds; events remain responsive during it.
+    Movement and interaction stop during the fade.
+    Shop arrival: (350,548), facing up. Outside arrival: (534,332), facing down.
+    The arrival doorway stays locked until Noct leaves its expanded trigger area.
+    If you turn back immediately, walk away from the threshold before re-entering.
+
+Files
+    MODIFIED noct-to-the-past.py: scene-aware collision selection, NPC collision,
+        transition updates, E hook, sorted actors, cached prompts and F3 overlays.
+    ADDED npcs.py: stationary NPCs, idle frames, nearest-target helper.
+    ADDED shop.py: tiled shop interior, props, footprints, cached lighting.
+    ADDED scene_manager.py: two scenes, fade and doorway lock.
+    ADDED test_phase2.py: behavior checks using unittest and Pygame's dummy driver.
+    ADDED assets/ninja/: selected existing pack art, credits and CC0 license.
+    UNCHANGED noct_visual.py, scenery_depth.py, original assets, world collision data.
+    No new Python dependencies. The original 120 FPS cap is retained.
+
+Verification
+    ../.venv/bin/python -m unittest -v test_phase2
+    Nine tests cover round trips, fade input freeze, doorway locking, shop
+    boundaries/counter/shelves/NPC collisions, connected aisles, idle frames,
+    identifiers, interaction detection, both draw orders, original collisions,
+    and opaque alpha for native macOS compositing.
+    Exact original/updated overworld mask comparison passed during development.
+    Rendered images inspected with the player on both sides of the counter.
+    Headless 1,200-frame measurements: overworld p95 0.477ms; shop p95 0.320ms.
+    These timings measure update/render cost, not windowed display refresh rate.
+    Native macOS main-loop smoke passed: E hooks for villager and merchant,
+    F3 toggle, both fade transitions, correct scene return, and clean quit.
+    Short native run averaged 8.67ms/frame (~115 FPS) with the original 120 FPS
+    limiter, screenshot capture, and OS scheduling. A locked 120 is not guaranteed.
+    Native shop images were checked after correcting an alpha-format difference
+    that did not occur with the headless video driver.
+
+Known limitations
+    E intentionally opens nothing until you implement the hooks.
+    The merchant and two villagers use static idle art because their pack sheets
+    contain four directions, not animation frames. The guardian has a 4-frame idle.
+    No NPC AI or pathfinding is included.
+    The existing overworld's partially transparent scenery occlusion is preserved.
