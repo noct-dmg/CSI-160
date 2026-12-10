@@ -1,0 +1,427 @@
+LEGEND OF ARHKE — DIALOGUE AND SHOP IMPLEMENTATION GUIDE
+Based on the project's current code, inspected December 10, 2026.
+
+This is an implementation plan with examples. Nothing in the running game has
+been changed. Example dialogue, prices, and items below are temporary examples;
+replace them with your own gameplay decisions.
+
+1. HOW THE EXISTING GAME WORKS
+
+Your project is here:
+/Users/shxdow/Documents/Programming/python-programming/CSI-160/Final Project
+
+The main script creates one Player and one SceneManager. Every frame it reads
+Pygame events, updates the world, draws the current scene, and flips the display.
+Keep that one loop running while a menu is open.
+
+Important places:
+
+  noct-to-the-past.py
+    handle_interaction(npc): currently an empty hook, around line 165.
+    main(): creates noct and world, handles E/Escape, and draws the screen.
+    Player: movement and collision. You do not need to rewrite it for menus.
+
+  scene_manager.py
+    SceneManager.get_interactable_npc(): returns an NPC or None.
+    SceneManager.update(dt): advances NPC animation, fades, movement and doors.
+    world.transitioning: True during a doorway fade.
+    world.scene: "overworld" or "shop".
+
+  npcs.py
+    npc.npc_id: stable identifier for your dialogue lookup.
+    npc.name: display name only; do not use it as a database key.
+    The merchant's interaction area already reaches across the counter.
+
+  shop.py
+    Builds the physical room. Your buying menu belongs in a separate UI module.
+
+NPC identifiers:
+  hut_villager
+  pond_traveler
+  moon_guardian
+  shop_merchant
+
+Use functions/classes as your landmarks; line numbers change as you add code.
+
+2. A SMALL DESIGN THAT IS EASY TO EXPLAIN
+
+Use three UI modes:
+
+  play -> dialogue -> play
+  play -> merchant dialogue -> shop -> play
+
+An Escape press closes dialogue/shop. An Escape press during normal play quits.
+The window close button always quits.
+
+Suggested new files, all beside the main script:
+
+  game_data.py   Dialogue text, item definitions, merchant stock definitions.
+  game_ui.py     Current menu mode, page/selection, UI input, drawing.
+  commerce.py    Optional: your purchase function. It can live in game_ui.py
+                initially if that is easier to understand.
+
+Keep ownership clear:
+  Player owns gold and inventory.
+  GameUI owns menu state and the currently selected NPC/item/page.
+  SceneManager owns scenes and doorway fades.
+
+Create GameUI once in main(), after creating noct and world. Do not construct it
+inside the frame loop. Do not construct a new Player when entering the shop.
+The same player instance already survives scene changes.
+
+3. FIRST MILESTONE: ONE PAGE OF DIALOGUE
+
+Start with one NPC and one short page. Get opening, drawing, closing, and movement
+pausing correct before adding purchases.
+
+In game_data.py, use a dictionary of lists:
+
+    DIALOGUE = {
+        "hut_villager": [
+            "Your first page goes here.",
+            "Your second page goes here.",
+        ],
+        "pond_traveler": ["Your traveler dialogue goes here."],
+        "moon_guardian": ["Your guardian dialogue goes here."],
+        "shop_merchant": ["Your merchant greeting goes here."],
+    }
+
+A useful GameUI interface is:
+
+    # This is a design contract, not a class already present in your project.
+    ui.mode                        # "play", "dialogue", or "shop"
+    ui.open_dialogue(npc)           # chooses text, resets page index
+    ui.handle_event(event, player)  # advances/closes/navigates/buys
+    ui.draw(screen, player)        # draws only the currently open UI
+
+Inside your class, store:
+  mode = "play"
+  active_npc_id = None
+  speaker_name = ""
+  pages = []
+  page_index = 0
+  selected_index = 0
+  message = ""
+
+open_dialogue(npc) should:
+  1. Read DIALOGUE.get(npc.npc_id, []).
+  2. Return without opening a box if there are no pages. Never index an empty list.
+  3. Copy the pages with list(...), set index to zero, and store the NPC id/name.
+  4. Set mode to "dialogue" and prepare the first page's text surfaces.
+
+Use the captured NPC id until the conversation closes. Do not keep asking which
+NPC is closest while the dialogue is open.
+
+Change the existing hook to accept your UI object:
+
+    def handle_interaction(npc, ui):
+        ui.open_dialogue(npc)
+
+Update its call in main() from handle_interaction(target_npc) to
+handle_interaction(target_npc, ui). Do not change only one side of this signature.
+
+On E or Enter in dialogue mode:
+  - If another page exists, increment page_index and prepare that page.
+  - Otherwise, if active_npc_id == "shop_merchant", open the shop menu.
+  - Otherwise, close the UI and set mode to "play".
+
+Escape should cancel directly back to play, even for the merchant. Closing a
+merchant conversation with Escape should not accidentally open the shop.
+
+4. PAUSE MOVEMENT WITHOUT FREEZING THE GAME
+
+Do not use input(), time.sleep(), or a second `while dialogue_open` loop. They
+would stop normal event handling/rendering or compete for the same event queue.
+Do not just set player.speed = 0: that mixes menu behavior into movement state.
+
+Make one small change to SceneManager.update:
+
+    def update(self, dt, allow_input=True):
+
+Leave its NPC update loop and entire fade branch exactly where they are. Insert
+this immediately AFTER the existing fade branch's final return, and immediately
+BEFORE self.player.update(dt):
+
+    if not allow_input:
+        self.player.visual.update(dt, (0, 0))
+        return
+
+That keeps NPC idle animation and existing fades running. It stops player
+movement and doorway detection while the UI owns input. The default True keeps
+existing calls valid. Do not put this guard above the fade branch, or a fade
+could get stuck when gameplay input is disabled.
+
+5. ROUTE EACH KEY PRESS TO ONE PLACE
+
+Your current Escape handler always quits. Replace that combined quit/Escape
+condition; leaving it in place will prevent Escape from closing menus normally.
+
+After creating your GameUI instance, replace the event/update portion of main's
+loop with this pattern. These names match the interface described above:
+
+    while running:
+        interact_pressed = False
+        blocked_this_frame = ui.mode != "play"
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+                continue
+
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
+                debug_collisions = not debug_collisions
+                continue
+
+            if ui.mode != "play":
+                blocked_this_frame = True
+                ui.handle_event(event, noct)
+                continue
+
+            # If a menu just closed, discard other gameplay keys queued in
+            # this frame. Otherwise the closing key can also reopen it.
+            if blocked_this_frame:
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                elif event.key == pygame.K_e:
+                    interact_pressed = True
+
+        if not running:
+            break
+
+        world.update(
+            dt,
+            allow_input=(ui.mode == "play" and not blocked_this_frame
+                         and not interact_pressed),
+        )
+
+        target_npc = None
+        if ui.mode == "play" and not blocked_this_frame:
+            target_npc = world.get_interactable_npc()
+            if interact_pressed and target_npc is not None:
+                handle_interaction(target_npc, ui)
+                target_npc = None
+
+        # Keep the existing scene rendering below this point.
+
+Why these details matter:
+  - Opening E is handled after event collection, so it cannot also advance page 1.
+  - Closing a UI blocks movement for the remainder of that frame.
+  - world.get_interactable_npc() already returns None during fades.
+  - An interaction request pauses movement for that frame so Noct does not move
+    out of range while trying to talk. Pressing E with nobody nearby only pauses
+    movement for that one frame.
+  - ui.handle_event must ignore events it does not use and process KEYDOWN for
+    navigation/confirmation. Avoid pygame.key.get_pressed() for purchases.
+
+Pygame key repeat is disabled by default. Leave it disabled for this first
+version. Holding Enter should not buy an item every frame. If you later enable
+key repeat for navigation, filter repeated confirmation events or add a
+press/release latch for E/Enter.
+
+Holding a movement key when the UI closes will resume movement on the NEXT
+frame. That is expected with the current controller; add a release latch later
+only if you want different behavior.
+
+6. DRAW DIALOGUE WITHOUT COVERING IT WITH THE WORLD
+
+Keep the drawing order:
+  1. Existing overworld or shop rendering.
+  2. Nearby-NPC prompt, only while ui.mode == "play".
+  3. Existing F3 debug overlay, if enabled.
+  4. ui.draw(screen, noct).
+  5. world.draw_fade(screen).
+  6. pygame.display.flip(), then clock.tick(FPS) as before.
+
+Insert ui.draw immediately before the existing world.draw_fade(screen) call.
+Do not move the fade behind the menu: it should cover the entire screen.
+
+For the current 700x700 window, a dialogue panel at (30, 500, 640, 170) works.
+Reserve separate rows for speaker name, dialogue, and "E/Enter: next  Esc: close".
+Give the panel a solid dark background and light text so the scene cannot make
+it unreadable. Cache the font in GameUI.__init__ after pygame.init().
+
+pygame.font.Font.render() does not wrap text or interpret newlines for you.
+Wrap on words with font.size(candidate)[0] <= available_width. Draw each line
+using font.get_linesize(). Keep each page within the available line count;
+split a long speech into another page rather than drawing outside the panel.
+For a first version, manually authored short pages are perfectly reasonable.
+
+Prepare text when the page, selection, balance or message changes. Avoid loading
+images/fonts or rebuilding the room every frame. Keep clock.tick(FPS) running
+while dialogue is open, so dt does not jump when you close it.
+
+7. ADD GOLD AND INVENTORY ONCE
+
+In Player.__init__, next to self.health, add your starting state:
+
+    self.gold = 30          # example starting amount
+    self.inventory = {}    # item id -> quantity
+
+Use stable item ids as keys, such as "healing_herb". Keep display names and prices
+in the item definitions, not duplicated inside each inventory entry.
+
+For example, in game_data.py:
+
+    ITEMS = {
+        "healing_herb": {"name": "Healing Herb", "price": 5},
+        "lantern_oil": {"name": "Lantern Oil", "price": 8},
+    }
+    SHOP_ITEMS = ["healing_herb", "lantern_oil"]
+
+This first version has unlimited merchant stock and no inventory capacity limit.
+That is a design choice, not an inventory system already provided by the game.
+Start there; add finite stock/capacity after buying works reliably.
+
+Initialize gold/inventory only when creating the player. Do not reset them in
+open_shop(), Shop.__init__(), handle_interaction(), or scene transitions.
+This preserves them across visits within a run. Saving after quitting requires
+a separate save/load feature; it does not happen automatically.
+
+8. PUT THE TRANSACTION IN ONE FUNCTION
+
+Separate "is this purchase allowed?" from drawing the shop. This example buys
+one unit and rejects malformed definitions before modifying player state:
+
+    def buy_one(player, item_id, items, shop_items):
+        if item_id not in shop_items or item_id not in items:
+            return False, "That item is unavailable."
+
+        item = items[item_id]
+        price = item.get("price")
+        name = item.get("name")
+        if type(price) is not int or price < 0 or not isinstance(name, str):
+            return False, "This item is not configured correctly."
+        if player.gold < price:
+            return False, "Not enough gold."
+
+        quantity = player.inventory.get(item_id, 0)
+        # All validation is complete before either value changes.
+        player.gold -= price
+        player.inventory[item_id] = quantity + 1
+        return True, "Bought " + name + "."
+
+Keep player.gold and inventory quantities as nonnegative integers throughout
+your code. This function assumes those invariants are maintained by the game.
+If you load saved data later, validate it before assigning it to the player.
+
+Do not subtract gold inside ui.draw(). Do not charge in both the event handler
+and buy_one(). The transaction function should be the only code that changes
+money/items for a purchase. A failed purchase must change neither.
+
+If you later add stock/capacity, check both BEFORE subtracting gold. Then update
+gold, inventory quantity and stock together in the same function. Do not add
+selling until buying and quantity accounting are stable.
+
+9. THE SHOP MENU
+
+When the merchant's final dialogue page is confirmed:
+  - Set mode to "shop".
+  - Set selected_index to zero.
+  - Clear any old result message.
+  - Keep active_npc_id == "shop_merchant" until closing.
+
+In shop mode, handle these KEYDOWN events:
+  Up/W: previous item.
+  Down/S: next item.
+  Enter: call buy_one ONCE for the selected item; show its returned message.
+  Escape: close the menu and return to play.
+
+For a nonempty list, wrap selection with modulo:
+    selected_index = (selected_index + 1) % len(SHOP_ITEMS)
+
+Check that SHOP_ITEMS is nonempty BEFORE modulo or indexing. An empty shop
+should show "Nothing for sale" and still allow Escape.
+
+Draw a panel containing:
+  - Current gold.
+  - Each item name and price.
+  - A visible highlight on the selected row.
+  - Owned quantity: noct.inventory.get(item_id, 0).
+  - Purchase result message and controls.
+
+For the first version, keep the stock list short enough to fit. If you add more
+items, add scrolling rather than letting rows run off the screen. Refresh the
+cached text after a purchase so the displayed gold/quantity matches the actual
+player state immediately. Failed purchases should leave the menu open.
+
+The merchant's physical NPC, counter collision, and interior room do not need
+to change. Opening UI through the existing range hook is enough.
+
+10. BUILD AND VERIFY IN SMALL STEPS
+
+Make a backup of your current working folder or a checkpoint commit before
+editing. Check git status first so you include your existing uncommitted work.
+Then implement one milestone at a time:
+
+  A. Dialogue opens for one villager, displays text, and closes with Escape.
+     Verify holding WASD while open does not move Noct.
+
+  B. Add multiple pages and all four NPC keys.
+     Verify opening E does not skip the first page. Escape on the merchant
+     cancels; confirming the final merchant page opens the shop.
+
+  C. Add the shop panel and selection, without transactions.
+     Verify arrows/WASD navigate without moving Noct. Test an empty item list.
+
+  D. Add gold, inventory, and one transaction function.
+     With 10 gold and a 5-gold item: buy once -> 5 gold, quantity 1;
+     buy again -> 0 gold, quantity 2; buy again -> unchanged, error message.
+     Holding Enter should not cause a stream of purchases.
+
+  E. Close and revisit the shop.
+     Confirm gold and quantities survive both doorway transitions. Test the
+     normal doorway lock, fade effect, NPC interaction ranges, and F3 overlay.
+     Quit from the window close button while each UI mode is active.
+
+Run your existing interpreter from the Final Project folder:
+    ../.venv/bin/python noct-to-the-past.py
+
+The original automated test file is not currently in the live project folder,
+so do not assume that `python -m unittest test_phase2` is available there.
+Use these manual checks; if you add tests, focus on transaction results and the
+input/state transitions above.
+
+11. COMMON BREAKAGES AND THE FIX
+
+Game stops responding in dialogue:
+  Remove a nested event loop, input(), or blocking sleep. Use the main loop.
+
+Noct moves when you navigate the shop:
+  Add the allow_input guard in SceneManager and pass the UI mode from main.
+
+Escape quits instead of closing:
+  Remove the original combined QUIT/Escape check. Route UI input first.
+
+E immediately opens and closes a dialogue:
+  The same key was handled twice. Consume UI events and defer opening until
+  after event collection, using the pattern in section 5.
+
+Black screen or fade never finishes:
+  You paused SceneManager before its fade branch. Keep fades updating.
+
+Gold resets on each visit:
+  You recreated Player or initialized gold in the shop-opening code.
+
+One purchase costs twice:
+  More than one location mutates the balance, or confirmation uses held-key
+  polling. Charge only in buy_one(), once per accepted KEYDOWN.
+
+Text runs off the panel:
+  Font.render does not wrap. Wrap to measured pixel width and paginate height.
+
+UI draws behind scenery:
+  Move ui.draw after scene rendering and before world.draw_fade.
+
+NPC lookup returns None:
+  You are outside the current NPC's range/approach area, in another scene, or
+  currently fading. Guard None instead of calling methods on it.
+
+A circular import error appears:
+  Do not import the main game script from game_ui.py or game_data.py. Pass the
+  player/NPC as arguments. Main imports the UI; UI can import data/commerce.
+
+The goal for your first working version is simple: one main loop, one current
+UI mode, one persistent player inventory, and one function that commits a buy.
