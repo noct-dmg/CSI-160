@@ -10,14 +10,15 @@ class NPCVisual:
     # Same canvas/ground anchor as NoctVisual, so scenery_depth can draw NPCs.
     scale = 2
 
-    def __init__(self, filename, animated=False):
+    def __init__(self, filename, animated=False, facing="down"):
         sheet = pygame.image.load(str(ASSETS / filename)).convert_alpha()
         self.frames = []
-        # Old pack: four DIRECTIONS, not four animation frames. Face down.
+        # Old pack: four DIRECTIONS, not four animation frames.
         # Animated pack: four columns of directions, four rows of idle frames.
         for row in range(4 if animated else 1):
             size = 32 if animated else 16
-            sprite = sheet.subsurface((0, row * size, size, size))
+            column = {"down": 0, "up": 1, "left": 2, "right": 3}[facing]
+            sprite = sheet.subsurface((column * size, row * size, size, size))
             canvas = pygame.Surface((48, 48), pygame.SRCALPHA)
             # Animated cells have eight transparent pixels below the feet.
             ground_y = 24 if animated else 16
@@ -40,7 +41,7 @@ class NPCVisual:
 
 class NPC:
     def __init__(self, npc_id, name, position, filename, *, animated=False,
-                 interaction_radius=58, interaction_area=None):
+                 interaction_radius=58, interaction_area=None, facing="down"):
         self.npc_id = npc_id
         self.name = name
         # Position always means the ground anchor (feet midbottom), in pixels.
@@ -49,7 +50,7 @@ class NPC:
         self.interaction_radius = interaction_radius
         # Merchant can be reached across the counter, only from its front.
         self.interaction_area = interaction_area
-        self.visual = NPCVisual(filename, animated)
+        self.visual = NPCVisual(filename, animated, facing)
 
     @property
     def position(self):
@@ -80,6 +81,7 @@ def make_overworld_npcs():
     # Developer: rename these characters and use npc_id as your dialogue key.
     return [
         NPC("hut_villager", "Villager", (180, 285), "villager.png"),
-        NPC("pond_traveler", "Traveler", (278, 466), "traveler.png"),
+        # Face the water: this standing side pose shows the torso and legs.
+        NPC("pond_traveler", "Traveler", (278, 466), "traveler.png", facing="left"),
         NPC("moon_guardian", "Guardian", (543, 523), "guardian.png", animated=True),
     ]
