@@ -4,6 +4,9 @@ from pygame.math import Vector2
 from noct_visual import NoctVisual
 from scenery_depth import prepare_scenery, draw_in_front
 from scene_manager import SceneManager
+from game_ui import GameUI
+from coins import CoinArt
+from game_data import STARTING_GOLD
 
 # init pygame
 pygame.init()
@@ -102,6 +105,12 @@ class Player(pygame.sprite.Sprite):
         super().__init__(*groups)
         self.speed = 180
         self.health = 100
+        # Money, bag and quest progress live on the player, so they survive
+        # walking in and out of the shop. Only a new Player resets them.
+        self.gold = STARTING_GOLD
+        self.inventory = {}       # item id -> quantity
+        self.flags = set()        # quest progress, e.g. "met_guardian"
+        self.coins_found = 0
 
         self.image = pygame.Surface((32, 32))
         self.image.fill("cyan")
@@ -162,31 +171,43 @@ class Player(pygame.sprite.Sprite):
         self.movement_handler(dt)
         self.visual.update(dt, self.pos - before, self.direction)
 
-def handle_interaction(npc):
-    """Called once per E press, with the nearest NPC in interaction range."""
-    if npc.npc_id == "shop_merchant":
-        # TODO (developer): open your merchant dialogue / shop interface here.
-        # Define items, currency, transactions, and inventory in your own code.
-        pass
-    else:
-        # TODO (developer): open dialogue using npc.npc_id as the character key.
-        pass
+def handle_interaction(npc, ui, player):
+    """Called once per E press, with the nearest NPC in interaction range.
+    story.py decides what each npc_id says; the merchant's talk ends in the shop."""
+    ui.open_dialogue(npc, player)
 
 
-def draw_overworld(target, player, npcs):
+coin_art = None  # built in main(), after the display exists
+
+
+def draw_overworld(target, player, npcs, coins):
     target.blit(scenery, (0, 0))
+    # Coins lie on the ground, so they go under every character.
+    for coin in coins:
+        if not coin.collected:
+            coin_art.draw(target, coin)
     for actor in sorted([player, *npcs], key=lambda actor: actor.rect.bottom):
         actor.visual.draw(target, actor.rect)
         draw_in_front(target, actor, scenery, occluders)
     target.blit(lantern_light, (0, 0))
 
 
-# main game function
-def main():
-    # Init variables
+def new_game():
+    """A fresh player and world. Used at start-up and for 'play again'."""
     noct = Player()
     world = SceneManager(noct, collision_mask)
+    return noct, world
+
+
+# main game function
+def main():
+    global coin_art
+    # Init variables
+    coin_art = CoinArt()
+    noct, world = new_game()
+    ui = GameUI()  # starts on the title screen
     prompt_font = pygame.font.Font(None, 22)
+    popup_font = pygame.font.Font(None, 26)
     # Cache prompt surfaces: don't recreate fonts or render text every frame.
     prompts = {npc.npc_id: prompt_font.render("E  " + npc.name, True, (238, 225, 182))
                for npc in world.overworld_npcs + world.shop.npcs}
@@ -197,26 +218,66 @@ def main():
     # game running in while statement
     while running:
         interact_pressed = False
-        # Event Handler for quit
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
-                running = False
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
-                debug_collisions = not debug_collisions
-            elif event.type == pygame.KEYDOWN and event.key == pygame.K_e:
-                interact_pressed = True
+        # True when a screen is open, or one was closed during this frame.
+        blocked_this_frame = ui.mode != "play"
 
-        # Updating stuff
-        world.update(dt)
-        target_npc = world.get_interactable_npc()
-        if interact_pressed and target_npc is not None:
-            handle_interaction(target_npc)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+                continue
+
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F3:
+                debug_collisions = not debug_collisions
+                continue
+
+            # Any open screen gets the key instead of the world.
+            if ui.mode != "play":
+                blocked_this_frame = True
+                action = ui.handle_event(event, noct)
+                if action == "quit":
+                    running = False
+                elif action == "restart":
+                    noct, world = new_game()
+                    ui.reset()
+                continue
+
+            # A screen just closed: drop the rest of this frame's keys so the
+            # closing key can't also reopen it.
+            if blocked_this_frame:
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                elif event.key == pygame.K_e:
+                    interact_pressed = True
+                elif event.key in (pygame.K_i, pygame.K_TAB):
+                    ui.open_inventory()
+                    blocked_this_frame = True
+
+        if not running:
+            break
+
+        # Updating stuff. Noct only moves while no screen is open.
+        ui.update(dt)
+        world.update(dt, allow_input=(ui.mode == "play" and not blocked_this_frame
+                                      and not interact_pressed))
+        target_npc = None
+        if ui.mode == "play" and not blocked_this_frame:
+            target_npc = world.get_interactable_npc()
+            if interact_pressed and target_npc is not None:
+                handle_interaction(target_npc, ui, noct)
+                target_npc = None
 
         # fill screen with images and Environment
         if world.scene == "shop":
             world.shop.draw(screen, noct)
         else:
-            draw_overworld(screen, noct, world.npcs)
+            draw_overworld(screen, noct, world.npcs, world.coins)
+        for gold, x, y, time_left in world.gold_popups:
+            popup = popup_font.render("+" + str(gold) + " gold", True, (240, 200, 90))
+            popup.set_alpha(min(255, int(time_left * 400)))
+            screen.blit(popup, popup.get_rect(center=(x, y)))
         if target_npc is not None:
             prompt = prompts[target_npc.npc_id]
             label_rect = prompt.get_rect(midbottom=(target_npc.rect.centerx,
@@ -228,6 +289,8 @@ def main():
             screen.blit(world.shop.collision_outline if world.scene == "shop"
                         else collision_outline, (0, 0))
             world.draw_debug(screen)
+        # Menus go above the world but below the doorway fade.
+        ui.draw(screen, noct)
         world.draw_fade(screen)
         # Update display
         pygame.display.flip()

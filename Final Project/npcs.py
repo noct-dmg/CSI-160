@@ -80,8 +80,8 @@ def get_interactable_npc(player_rect, npcs):
 def make_overworld_npcs():
     # Developer: rename these characters and use npc_id as your dialogue key.
     return [
-        NPC("hut_villager", "Villager", (180, 285), "villager.png"),
+        NPC("hut_villager", "Wren", (180, 285), "villager.png"),
         # Face the water: this standing side pose shows the torso and legs.
-        NPC("pond_traveler", "Traveler", (278, 466), "traveler.png", facing="left"),
-        NPC("moon_guardian", "Guardian", (543, 523), "guardian.png", animated=True),
+        NPC("pond_traveler", "Tamsin", (278, 466), "traveler.png", facing="left"),
+        NPC("moon_guardian", "Moon Guardian", (543, 523), "guardian.png", animated=True),
     ]

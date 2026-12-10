@@ -1,7 +1,9 @@
-"""Two scenes and a short, nonblocking doorway fade. No gameplay UI systems."""
+"""Two scenes, a short nonblocking doorway fade, and the overworld coins."""
 import pygame
 from npcs import make_overworld_npcs, get_interactable_npc
 from shop import Shop, SHOP_SPAWN, SHOP_EXIT
+from coins import make_coins, collect_coins
+from game_data import COIN_POSITIONS, COIN_VALUE
 
 
 # The original shop wall ends at y=289. Trigger on its WALKABLE doorstep.
@@ -16,6 +18,8 @@ class SceneManager:
         self.overworld_mask = overworld_mask
         self.overworld_npcs = make_overworld_npcs()
         self.shop = Shop()
+        self.coins = make_coins(COIN_POSITIONS, COIN_VALUE)
+        self.gold_popups = []  # [gold, x, y, seconds left] floating "+3" labels
         self.scene = "overworld"
         self.fade_phase = None
         self.fade_elapsed = 0.0
@@ -48,9 +52,15 @@ class SceneManager:
             return None
         return get_interactable_npc(self.player.rect, self.npcs)
 
-    def update(self, dt):
+    def update(self, dt, allow_input=True):
         for npc in self.npcs:
             npc.update(dt)
+        for coin in self.coins:
+            coin.update(dt)
+        for popup in self.gold_popups:
+            popup[2] -= dt * 30
+            popup[3] -= dt
+        self.gold_popups = [popup for popup in self.gold_popups if popup[3] > 0]
         if self.transitioning:
             # Keep the event loop alive, but freeze movement through the fade.
             self.player.visual.update(dt, (0, 0))
@@ -74,7 +84,18 @@ class SceneManager:
                     self.fade_phase = None
             return
 
+        # A dialogue/menu owns the keyboard: keep animations and fades running,
+        # but don't move Noct or check doorways. This must stay below the fade.
+        if not allow_input:
+            self.player.visual.update(dt, (0, 0))
+            return
+
         self.player.update(dt)
+        if self.scene == "overworld":
+            gained = collect_coins(self.player, self.coins)
+            if gained:
+                self.gold_popups.append([gained, self.player.rect.centerx,
+                                         self.player.rect.top - 70, 0.8])
         # Use a larger arrival area to avoid bouncing between both scenes.
         # Holding a movement key may move away from the door, but cannot
         # trigger it again until the feet have left this area entirely.

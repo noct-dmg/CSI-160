@@ -158,7 +158,7 @@ class Shop:
         counter.blit(tile("elements", 4, 0), (142, 2))
         counter.blit(tile("elements", 1, 0), (114, 8))
         add(counter, 254, 280, (258, 310, 184, 24))
-        self.npcs = [NPC("shop_merchant", "Merchant", (350, 286), "merchant.png",
+        self.npcs = [NPC("shop_merchant", "Bram", (350, 286), "merchant.png",
                          interaction_radius=92,
                          interaction_area=pygame.Rect(278, 334, 144, 48))]
 
